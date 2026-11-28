@@ -1,5 +1,5 @@
 import { NextApiRequest, NextApiResponse } from 'next';
-import jwt from "jsonwebtoken";
+import { SignJWT } from "jose";
 import { compare } from "bcryptjs";
 import { getUserByUsername } from "../../../lib/apiHelper"; // function to retrieve user from database
 import { getErrorMessage } from "../../../lib/utils";
@@ -30,19 +30,21 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     // Generate JWT token with user ID and role information
-    const token = jwt.sign(
-      {
-        id: user.id,
-        sub: user.id,
-        username: user.username,
-        email: user.email,              
-        role: user.role.name,
-      },
-      process.env.NEXTAUTH_SECRET!,
-      {
-        expiresIn: expiresIn || "200h",
-      }
-    );
+    // expiresIn: a number means seconds from now; a string like "200h" or "7d" is a duration
+    const expiry = expiresIn || "200h";
+    const token = await new SignJWT({
+      id: user.id,
+      sub: user.id,
+      username: user.username,
+      email: user.email,
+      role: user.role.name,
+    } as any)
+      .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+      .setIssuedAt()
+      .setExpirationTime(
+        typeof expiry === "number" ? Math.floor(Date.now() / 1000) + expiry : expiry
+      )
+      .sign(new TextEncoder().encode(process.env.NEXTAUTH_SECRET!));
 
     // Return token and user data
     return res.status(200).json({

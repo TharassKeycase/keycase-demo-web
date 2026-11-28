@@ -1,5 +1,5 @@
 import { NextApiRequest, NextApiResponse } from 'next';
-import jwt, { JsonWebTokenError, TokenExpiredError } from 'jsonwebtoken';
+import { jwtVerify, errors as joseErrors } from 'jose';
 
 
 import prisma from './prisma';
@@ -60,8 +60,10 @@ export async function getUserByToken(req: NextApiRequest): Promise<User> {
   if (authHeader) {
     const token = authHeader.split(" ")[1];
 
-    const decoded = jwt.verify(token, secret) as User;
-    return decoded;
+    const { payload } = await jwtVerify(token, new TextEncoder().encode(secret), {
+      algorithms: ['HS256'],
+    });
+    return payload as unknown as User;
 
   }
 
@@ -87,8 +89,7 @@ export function authenticateJWT(handler: (req: AuthenticatedRequest, res: NextAp
       ) {
         return res.status(error.statusCode).json({ error: error.message });
       } else if (
-        error instanceof JsonWebTokenError ||
-        error instanceof TokenExpiredError
+        error instanceof joseErrors.JOSEError
       ) {
         return res.status(401).json({ error: 'Invalid or expired token' });
       }
@@ -104,28 +105,24 @@ export function authenticateJWT(handler: (req: AuthenticatedRequest, res: NextAp
 export function requireRole(roles: string[]) {
   return function (handler: (req: AuthenticatedRequest, res: NextApiResponse) => Promise<void>) {
     return authenticateJWT(async (req: AuthenticatedRequest, res: NextApiResponse) => {
-      try {
-        const userWithRole = req.user.role;
-        if (!userWithRole ) {
-          return res.status(403).json({ error: 'Access denied: No role assigned' });
-        }
-
-        const userRole = userWithRole.toLowerCase();
-        const hasPermission = roles.some(role => role.toLowerCase() === userRole);
-
-        if (!hasPermission) {
-          return res.status(403).json({ 
-            error: `Access denied: Required role(s): ${roles.join(', ')}. Your role: ${userWithRole}` 
-          });
-        }
-
-        // Attach full user info to request for handler use
-        (req as any).user = userWithRole;
-        return await handler(req, res);
-      } catch (error) {
-        console.error("Error in requireRole middleware:", error);
-        return res.status(500).json({ error: 'Authorization error' });
+      const userWithRole = req.user.role;
+      if (!userWithRole ) {
+        return res.status(403).json({ error: 'Access denied: No role assigned' });
       }
+
+      const userRole = userWithRole.toLowerCase();
+      const hasPermission = roles.some(role => role.toLowerCase() === userRole);
+
+      if (!hasPermission) {
+        return res.status(403).json({
+          error: `Access denied: Required role(s): ${roles.join(', ')}. Your role: ${userWithRole}`
+        });
+      }
+
+      // req.user (set by authenticateJWT) already holds the full user info.
+      // Errors thrown by the handler propagate to authenticateJWT, which maps
+      // ValidationError to its proper status code.
+      return await handler(req, res);
     });
   };
 }
